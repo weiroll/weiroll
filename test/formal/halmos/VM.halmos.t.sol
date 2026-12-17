@@ -136,6 +136,34 @@ contract VMHalmos is VMHalmosBase {
     }
 
     function check_revertString_l40() public { _revertString(40); }
+
+    /// Non-tuple outputs through the VM: the output byte (command byte 11) routes the return value
+    /// to slot o (split over 0..n-1), static via word(x) and dynamic via blob(t); nothing else
+    /// changes. (Added after mutation testing showed no VM-level check covered this byte.)
+    function check_outputRouting(uint256 x) public {
+        uint256 n = 4;
+        bytes[] memory s = new bytes[](n);
+        s[0] = abi.encode(x);
+        uint256 len = _symIndex("len", 33); // every bytes length 0..32
+        // valid bytes tail w(len) || data || zero padding (blob re-encodes, so padding must be zero)
+        s[1] = bytes.concat(abi.encode(len), svm.createBytes(len, "d"), new bytes((32 - (len % 32)) % 32));
+        s[2] = abi.encode(uint256(0));
+        s[3] = abi.encode(uint256(0));
+        uint256 o = _symIndex("o", n);
+        bool dyn = svm.createBool("dyn");
+        bytes32 cmd = dyn
+            ? bytes32(abi.encodePacked(Shapes.blob.selector, uint8(0x01), bytes6(hex"81ffffffffff"), uint8(0x80 | o), address(shapes)))
+            : bytes32(abi.encodePacked(Shapes.word.selector, uint8(0x01), bytes6(hex"00ffffffffff"), uint8(o), address(shapes)));
+        bytes32[4] memory h;
+        for (uint256 i; i < n; ++i) h[i] = keccak256(s[i]);
+        bytes memory expected = dyn ? s[1] : s[0];
+        bytes[] memory out = _exec(_one(cmd), s);
+        assert(out.length == n);
+        for (uint256 i; i < n; ++i) {
+            if (i == o) assert(_eq(out[i], expected));
+            else assert(keccak256(out[i]) == h[i]);
+        }
+    }
 }
 
 /// VM-level checks EXPECTED TO FIND COUNTEREXAMPLES on the current code (SPEC §8).

@@ -255,7 +255,8 @@ it fails on the current code. Run them with
 `FOUNDRY_PROFILE=knownbugs forge test --match-contract KnownBugs -vvv`, or run
 `scripts/check-known-bugs.sh`, which asserts that every one still fails. Candidate fixes for B1–B4
 and H1 are in `docs/formal/proposed-fixes.patch`. They are **not applied to `src/`**. With the patch
-applied in a scratch copy, all 13 KnownBugs tests pass and the default suite still passes 95/95.
+applied in a scratch copy, all 13 KnownBugs tests pass, the default suite still passes 96/96, and the Halmos proof suite
+still passes 40/40.
 
 ### B1. Extended commands are broken (high, functional)
 
@@ -352,6 +353,8 @@ There is no production wrapper in `src/`. `TestableVM` (`src/test/TestableVM.sol
 `execute` as `public payable` with no access control; it is a test harness only.
 
 ## 10. Existing test coverage (manual; `forge coverage` is not usable)
+
+*Phase 0 snapshot of the tests that existed before this work. For current coverage see REPORT.md §3–§4.*
 
 `forge coverage` fails with "stack too deep" in both modes. The default mode fails in legacy
 codegen. `--ir-minimum` fails because **forge-std v1.15** does not compile under unoptimised via-IR
