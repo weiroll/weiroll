@@ -7,8 +7,7 @@ solc = "0.8.13"
 via_ir = true
 optimizer = true
 optimizer_runs = 200
-# KnownBugs: spec properties the current code violates (docs/formal/SPEC.md §8); see profile.knownbugs
-no_match_contract = "CommandBuilderHarness|KnownBugs"
+no_match_contract = "CommandBuilderHarness"
 
 remappings = [
     "@openzeppelin/=lib/openzeppelin-contracts/",
@@ -24,10 +23,6 @@ runs = 256
 depth = 15
 fail_on_revert = false
 call_override = false
-
-# Expected-to-fail spec tests for known bugs: FOUNDRY_PROFILE=knownbugs forge test --match-contract KnownBugs
-[profile.knownbugs]
-no_match_contract = "CommandBuilderHarness"
 
 # Long fuzz campaign (scheduled / manual CI): FOUNDRY_PROFILE=deep forge test
 [profile.deep.fuzz]

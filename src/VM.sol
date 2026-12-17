@@ -42,11 +42,12 @@ abstract contract VM {
 
         uint256 commandsLength = commands.length;
         for (uint256 i; i < commandsLength;) {
+            uint256 commandIndex = i;
             command = commands[i];
             flags = uint256(uint8(bytes1(command << 32)));
 
             if (flags & FLAG_EXTENDED_COMMAND != 0) {
-                indices = commands[i++];
+                indices = commands[++i];
             } else {
                 indices = bytes32(uint256(command << 40) | SHORT_COMMAND_FILL);
             }
@@ -100,15 +101,31 @@ abstract contract VM {
             }
 
             if (!success) {
+                string memory message = "Unknown";
                 if (outdata.length > 0) {
-                    assembly {
-                        outdata := add(outdata, 68)
+                    message = string(outdata);
+                    if (outdata.length >= 68 && bytes4(outdata) == 0x08c379a0) {
+                        uint256 offset;
+                        uint256 len;
+                        assembly {
+                            offset := mload(add(outdata, 36))
+                            len := mload(add(outdata, 68))
+                        }
+                        if (offset == 32 && len <= outdata.length - 68) {
+                            if (len == 0) {
+                                message = "Unknown";
+                            } else {
+                                assembly {
+                                    message := add(outdata, 68)
+                                }
+                            }
+                        }
                     }
                 }
                 revert ExecutionFailed({
-                    command_index: 0,
+                    command_index: commandIndex,
                     target: address(uint160(uint256(command))),
-                    message: outdata.length > 0 ? string(outdata) : "Unknown"
+                    message: message
                 });
             }
 

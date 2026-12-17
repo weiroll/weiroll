@@ -3,6 +3,7 @@
 
     halmos-gate.py prove      RESULTS.json   every check passed AND no path was cut by the loop bound
     halmos-gate.py knownbugs  RESULTS.json   every check still FAILS with a counterexample
+                                             (for tracking future known bugs; unused while none are open)
 
 Halmos reports a check as [PASS] even when the loop bound cut some paths ("paths have not been
 fully explored"); such a check is not a proof, so `prove` treats num_bounded_loops > 0 as failure.
@@ -45,7 +46,7 @@ def main() -> int:
     if bad:
         print(f"\n{len(bad)} check(s) did not meet the '{mode}' gate: {', '.join(bad)}")
         if mode == "knownbugs":
-            print("A known bug may have been fixed: update KnownBugs*Halmos, SPEC.md and REPORT.md.")
+            print("A known bug may have been fixed: update the known-bug checks, SPEC.md and REPORT.md.")
         return 1
     print(f"\nAll {len(rows)} checks meet the '{mode}' gate.")
     return 0

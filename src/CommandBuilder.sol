@@ -114,19 +114,19 @@ library CommandBuilder {
                     argptr := mload(add(output, 32))
                 }
                 require(
-                    argptr == 32,
+                    output.length >= 32 && argptr == 32,
                     "Only one return value permitted (variable)"
                 );
 
+                bytes memory value;
                 assembly {
                     // Overwrite the first word of the return data with the length - 32
                     mstore(add(output, 32), sub(mload(output), 32))
-                    // Insert a pointer to the return data, starting at the second word, into state
-                    mstore(
-                        add(add(state, 32), mul(and(idx, IDX_VALUE_MASK), 32)),
-                        add(output, 32)
-                    )
+                    // The return data, starting at the second word
+                    value := add(output, 32)
                 }
+                // Bounds-checked store into state
+                state[idx & IDX_VALUE_MASK] = value;
             }
         } else {
             // Single word
