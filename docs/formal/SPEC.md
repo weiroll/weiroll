@@ -55,10 +55,11 @@ spec disagree, the disagreement is listed in section 8 and is *not* folded into 
 10    uint256 constant IDX_USE_STATE = 0xfe;
 ```
 
-The index constants and call types match the README tables. **The flag bits do not.** The README
-diagram puts `tup` at bit 0 (`0x80`) and `ext` at bit 1 (`0x40`); the code has `EXT = 0x80` and
-`TUP = 0x40` (upstream issue #90). weiroll.js 0.3.0 follows the README, so its extended and
-`rawValue()` commands fail on this VM, before and after the B1 fix. This spec follows the code.
+The index constants and call types match the README tables. **The flag bits did not.** The README
+diagram at `98d6a5c` put `tup` at bit 0 (`0x80`) and `ext` at bit 1 (`0x40`); the code has
+`EXT = 0x80` and `TUP = 0x40` (issue #90; README fixed in #115). weiroll.js 0.3.0 followed the
+README, so its extended and `rawValue()` commands fail on this VM, before and after the B1 fix
+(planner fixed in weiroll/weiroll.js#39). This spec follows the code.
 Flag bits `0x04`–`0x20` (README "bits 2-5") are reserved and ignored:
 nothing reads them, and nothing reverts when they are set.
 
