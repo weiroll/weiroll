@@ -1,0 +1,14 @@
+# Halmos configuration for the weiroll formal-verification suite (docs/formal/REPORT.md).
+# Bounds on sizes are encoded in each check's name and body (case-split lengths/indices), not here.
+[global]
+# Production loops run at most 32 iterations (one per index byte). The checks case-split symbolic
+# lengths/indices with loops of up to 97 iterations. 128 unrolls every loop fully; any check whose
+# paths are still cut is reported with "paths have not been fully explored" and is NOT counted as
+# proven in docs/formal/REPORT.md.
+loop = 128
+# Per-query solver timeout for assertions, in ms (0 = none). A timeout is reported as an error,
+# never as a pass.
+solver-timeout-assertion = 600000
+# Default run: the fast proof suite. Stretch (larger bounds) and KnownBugs* (expected counterexamples)
+# contracts are run explicitly with --match-contract; see docs/formal/REPORT.md.
+match-contract = "^(CommandBuilderHalmos|VMHalmos)$"
