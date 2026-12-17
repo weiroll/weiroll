@@ -1,6 +1,6 @@
 # Weiroll VM: specification for formal verification
 
-Status: Phase 0 draft, 2026-12-17. Branch `formal-verification`.
+Status: Phase 1, 2026-12-17. Branch `formal-verification`. Revisions since the Phase 0 draft are marked *(Revised …)*.
 
 This document states what `src/VM.sol` and `src/CommandBuilder.sol` must do. It is the reference
 for the fuzz (Phase 1) and Halmos (Phase 2) properties. Every encoding fact below comes from the
@@ -210,7 +210,10 @@ If `o == 0xff`, `S` is unchanged after the command (`:105`, `:150`), whatever th
      **The code always passes `0`** (section 8, B4).
    - `target` is the command's target.
    - `message`: if `D` is empty, `"Unknown"`. If `D` is an `Error(string)` payload
-     (`0x08c379a0 ‖ w(0x20) ‖ w(len) ‖ pad32(str)`), the decoded `str`.
+     (`0x08c379a0 ‖ w(0x20) ‖ w(len) ‖ pad32(str)`), the decoded `str`, except that an empty
+     `str` is reported as `"Unknown"`. *(Revised in Phase 1: the first draft said `str`. Fuzzing
+     found `revert("")` giving `"Unknown"`, and `VM.sol:111` tests the decoded length, so this is
+     deliberate.)*
      **Otherwise unspecified upstream.** Minimum requirement: the revert must still be a clean
      `ExecutionFailed` (no out-of-gas), and `message` must be derived only from bytes of `D`.
      The code violates this (section 8, B3). **Decision needed:** should non-`Error(string)`
@@ -247,8 +250,12 @@ For each call to `buildInputs`, `writeOutputs` and `writeTuple`:
 
 ## 8. Deviations found in Phase 0
 
-Reproductions are in `test/formal/Phase0Probes.t.sol`:
-`forge test --match-contract Phase0Probes -vvv`.
+Reproductions are in `test/formal/KnownBugs.t.sol`. Each test asserts the **spec** behaviour, so
+it fails on the current code. Run them with
+`FOUNDRY_PROFILE=knownbugs forge test --match-contract KnownBugs -vvv`, or run
+`scripts/check-known-bugs.sh`, which asserts that every one still fails. Candidate fixes for B1–B4
+and H1 are in `docs/formal/proposed-fixes.patch`. They are **not applied to `src/`**. With the patch
+applied in a scratch copy, all 13 KnownBugs tests pass and the default suite still passes 95/95.
 
 ### B1. Extended commands are broken (high, functional)
 
@@ -323,6 +330,10 @@ the word at byte offset 36 of `D` as a string length.
 - **H4.** Reserved flag bits are silently ignored, and `"Invalid calltype"` is dead code.
 - **H5.** Dynamic tails are not validated on input or output. `R = abi.encode(uint256(32))` with a
   dynamic output gives `S[s] = ""` (zero length), which is not a valid tail.
+- **H7.** Aliasing for integrators. `_execute` writes slot outputs into the caller's `state`
+  array in place, but a USE_STATE output replaces the array (`VM.sol:118`,
+  `CommandBuilder.sol:109`). After `_execute`, a caller that reads its own `state` variable instead
+  of the return value sees a partly updated state. See `VMEndToEnd.test_note_H7_…`.
 - **H6.** `address immutable self` (`VM.sol:21`, set at `:30`) is never read, so the VM has no
   built-in "must be delegatecalled" guard. That check is left to integrators.
 
