@@ -1,0 +1,80 @@
+--- a/src/VM.sol	2026-12-17 00:30:53
++++ b/src/VM.sol	2026-12-17 00:56:12
+@@ -42,11 +42,12 @@
+ 
+         uint256 commandsLength = commands.length;
+         for (uint256 i; i < commandsLength;) {
++            uint256 commandIndex = i;
+             command = commands[i];
+             flags = uint256(uint8(bytes1(command << 32)));
+ 
+             if (flags & FLAG_EXTENDED_COMMAND != 0) {
+-                indices = commands[i++];
++                indices = commands[++i];
+             } else {
+                 indices = bytes32(uint256(command << 40) | SHORT_COMMAND_FILL);
+             }
+@@ -100,15 +101,31 @@
+             }
+ 
+             if (!success) {
++                string memory message = "Unknown";
+                 if (outdata.length > 0) {
+-                    assembly {
+-                        outdata := add(outdata, 68)
++                    message = string(outdata);
++                    if (outdata.length >= 68 && bytes4(outdata) == 0x08c379a0) {
++                        uint256 offset;
++                        uint256 len;
++                        assembly {
++                            offset := mload(add(outdata, 36))
++                            len := mload(add(outdata, 68))
++                        }
++                        if (offset == 32 && len <= outdata.length - 68) {
++                            if (len == 0) {
++                                message = "Unknown";
++                            } else {
++                                assembly {
++                                    message := add(outdata, 68)
++                                }
++                            }
++                        }
+                     }
+                 }
+                 revert ExecutionFailed({
+-                    command_index: 0,
++                    command_index: commandIndex,
+                     target: address(uint160(uint256(command))),
+-                    message: outdata.length > 0 ? string(outdata) : "Unknown"
++                    message: message
+                 });
+             }
+ 
+--- a/src/CommandBuilder.sol	2026-12-17 00:30:53
++++ b/src/CommandBuilder.sol	2026-12-17 00:56:12
+@@ -114,19 +114,19 @@
+                     argptr := mload(add(output, 32))
+                 }
+                 require(
+-                    argptr == 32,
++                    output.length >= 32 && argptr == 32,
+                     "Only one return value permitted (variable)"
+                 );
+ 
++                bytes memory value;
+                 assembly {
+                     // Overwrite the first word of the return data with the length - 32
+                     mstore(add(output, 32), sub(mload(output), 32))
+-                    // Insert a pointer to the return data, starting at the second word, into state
+-                    mstore(
+-                        add(add(state, 32), mul(and(idx, IDX_VALUE_MASK), 32)),
+-                        add(output, 32)
+-                    )
++                    // The return data, starting at the second word
++                    value := add(output, 32)
+                 }
++                // Bounds-checked store into state
++                state[idx & IDX_VALUE_MASK] = value;
+             }
+         } else {
+             // Single word

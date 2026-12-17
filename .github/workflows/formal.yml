@@ -1,0 +1,119 @@
+name: Formal
+
+# Fuzz + symbolic verification of VM.sol / CommandBuilder.sol. See docs/formal/REPORT.md.
+#
+# On every push / PR to main:  pinned forge tests, known-bug tracking, Halmos proof suite.
+# Weekly + manual:             deep fuzz profile (100k runs) and Halmos stretch bounds.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * 1" # Mondays 03:00 UTC
+  workflow_dispatch:
+
+env:
+  # Pinned toolchain; keep in sync with docs/formal/REPORT.md "Toolchain".
+  FOUNDRY_VERSION: nightly-5e88010a83d1b87b8f4d13058e42a2949d3e9dc0
+  HALMOS_VERSION: "0.3.3"
+  PYTHON_VERSION: "3.12"
+  FOUNDRY_DISABLE_NIGHTLY_WARNING: "1"
+
+jobs:
+  forge-test:
+    name: forge test (default profile, pinned)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+      - run: forge --version
+      - run: forge test -vvv
+
+  known-bugs:
+    name: known bugs still reproduce
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+      - run: ./scripts/check-known-bugs.sh
+
+  halmos:
+    name: halmos proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+      - uses: astral-sh/setup-uv@v6
+      - name: Install halmos
+        run: uv tool install --python "$PYTHON_VERSION" "halmos==$HALMOS_VERSION"
+      - run: halmos --version
+      - name: Proof suite (halmos.toml)
+        run: |
+          halmos --statistics --json-output halmos-proofs.json || true
+          python3 scripts/halmos-gate.py prove halmos-proofs.json
+      - name: Known bugs still produce counterexamples
+        run: |
+          halmos --match-contract '^(KnownBugsHalmos|KnownBugsVMHalmos)$' --json-output halmos-knownbugs.json || true
+          python3 scripts/halmos-gate.py knownbugs halmos-knownbugs.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: halmos-results
+          path: halmos-*.json
+
+  deep-fuzz:
+    name: deep fuzz (100k runs)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+      - run: FOUNDRY_PROFILE=deep forge test -vvv
+
+  halmos-stretch:
+    name: halmos stretch bounds
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+      - uses: astral-sh/setup-uv@v6
+      - run: uv tool install --python "$PYTHON_VERSION" "halmos==$HALMOS_VERSION"
+      - name: Stretch suite
+        run: |
+          # --function selects the check_stretch_* prefix (--match-test did not select them in halmos 0.3.3)
+          halmos --match-contract '^(CommandBuilderHalmosStretch|VMHalmosStretch)$' --function check_stretch_ \
+                 --statistics --json-output halmos-stretch.json || true
+          python3 scripts/halmos-gate.py prove halmos-stretch.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: halmos-stretch-results
+          path: halmos-stretch.json
