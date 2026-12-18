@@ -37,13 +37,15 @@ The 1-byte flags argument `f` has the following field structure:
 ```
   0   1   2   3   4   5   6   7
 ┌───┬───┬───────────────┬────────┐
-│tup│ext│   reserved    │calltype│
+│ext│tup│   reserved    │calltype│
 └───┴───┴───────────────┴────────┘
 ```
 
-If `tup` is set, the return for this command will be assigned to the state slot directly, without any attempt at processing or decoding.
+Bit 0 is the most significant bit, so `ext` is `0x80` and `tup` is `0x40` (`FLAG_EXTENDED_COMMAND` and `FLAG_TUPLE_RETURN` in `VM.sol`).
 
 The `ext` bit signifies that this is an extended command, and as such the next command should be treated as 32-byte `in` list of indices, rather than the 6-byte list in the packed command struct.
+
+If `tup` is set, the return for this command will be assigned to the state slot directly, without any attempt at processing or decoding. The `o` byte is then used as the slot index as is, so it must not have the `0x80` dynamic bit set.
 
 Bits 2-5 are reserved for future use.
 
