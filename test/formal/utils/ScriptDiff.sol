@@ -7,8 +7,8 @@ import "../ref/RefVM.sol";
 import "../mocks/Targets.sol";
 import "./Gen.sol";
 
-/// Random-script differential harness: production VM vs RefVM. Used by VMDiff.t.sol (known-bug
-/// inputs excluded) and KnownBugs.t.sol (unrestricted).
+/// Random-script differential harness: production VM vs RefVM. Used by VMDiff.t.sol and
+/// Regressions.t.sol.
 abstract contract ScriptDiff is Test {
     using Gen for Gen.Rng;
 
@@ -192,11 +192,25 @@ abstract contract ScriptDiff is Test {
 
         bool ext = o.allowExtended && r.chance(30);
         if (ext && r.chance(30)) {
-            // more than 6 args: append USE_STATE args after the typed ones
+            // More than 6 args (up to 32): append extra args after the typed ones. Mostly static
+            // slot references; at most 2 extra USE_STATE args. Unlimited USE_STATE fan-out with
+            // tuple outputs makes the state grow exponentially across commands, and the
+            // (deliberately naive) reference model then hits MemoryOOG where production does not.
             bytes memory b32 = abi.encodePacked(c.idx);
             uint256 k = RefCommandBuilder.argCount(c.idx);
             uint256 last = k + r.below(32 - k + 1);
-            for (uint256 j = k; j < last; ++j) b32[j] = bytes1(0xfe);
+            uint256 stateArgs;
+            for (uint256 j = k; j < last; ++j) {
+                (bool f, uint256 slot) = _pick(r, st.kinds, K_WORD, K_SMALL);
+                if (f && (stateArgs >= 2 || r.chance(85))) {
+                    b32[j] = bytes1(uint8(slot));
+                } else if (stateArgs < 2) {
+                    b32[j] = bytes1(0xfe);
+                    ++stateArgs;
+                } else {
+                    last = j; // nothing usable left: end the list here
+                }
+            }
             c.idx = bytes32(b32);
         }
         uint8 flags = c.ct | (c.tuple ? 0x40 : 0) | (ext ? 0x80 : 0) | (r.chance(10) ? uint8(r.next()) & 0x3c : 0);
@@ -254,6 +268,11 @@ abstract contract ScriptDiff is Test {
         (bool okReal, bytes memory retReal) = address(vm_).call(callData);
         (bool okRef, bytes memory retRef) = address(ref_).call(callData);
 
+        if (okReal && !okRef && retRef.length == 0) {
+            // Make this failure mode self-explanatory: it is almost always the reference model
+            // running out of gas/memory on a script the production VM handles fine.
+            emit log("reference reverted without data while production succeeded: check for reference OOG/MemoryOOG (-vvvv)");
+        }
         assertEq(okReal, okRef, "success differs");
         if (okReal) {
             assertEq(retReal, retRef, "final state differs");

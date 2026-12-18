@@ -9,11 +9,8 @@ import "./utils/Gen.sol";
 
 /// Differential fuzzing of src/CommandBuilder.sol against the assembly-free reference model,
 /// plus in-frame memory-safety checks (SPEC section 7).
-///
-/// Exclusions (each is a known deviation tested unrestricted in KnownBugs.t.sol):
-///   [B2] dynamic output index whose slot is >= state.length
-///   [H1] dynamic output with |R| < 32 where the word after R happens to be 0x20 (only reachable
-///        with dirty memory, so it cannot arise through the external harness used here)
+/// Dynamic outputs with |R| < 32 over stale memory (H1) cannot arise through the external harness
+/// (the ABI decoder zero-pads); Regressions.test_H1_* covers that case in-frame.
 contract CommandBuilderDiffTest is Test {
     using Gen for Gen.Rng;
     using CommandBuilder for bytes[];
@@ -109,16 +106,11 @@ contract CommandBuilderDiffTest is Test {
         return uint8(r.chance(50) ? slot : (0x80 | slot));
     }
 
-    function _isB2(uint8 o, uint256 n) internal pure returns (bool) {
-        return o != 0xff && o != 0xfe && (o & 0x80) != 0 && (o & 0x7f) >= n;
-    }
-
-    /// SPEC 5.1: writeOutputs == reference.  Excludes [B2].
+    /// SPEC 5.1: writeOutputs == reference, including out-of-range slots (B2 regression).
     function testFuzz_writeOutputs_matchesReference(uint256 seed) public {
         Gen.Rng memory r = Gen.init(seed);
         bytes[] memory s = r.state(8);
         uint8 o = _outIndex(r, s.length);
-        vm.assume(!_isB2(o, s.length)); // [B2] excluded; see KnownBugs
         bytes memory out = _output(r);
         _same(abi.encodeCall(RealCB.writeOutputs, (s, bytes1(o), out)));
     }
@@ -201,13 +193,12 @@ contract CommandBuilderDiffTest is Test {
     }
 
     /// SPEC 5.1, M1: writeOutputs changes only the designated slot word (and R's first word in
-    /// the dynamic case); every other slot keeps the same pointer and contents.  Excludes [B2].
+    /// the dynamic case); every other slot keeps the same pointer and contents.
     function testFuzz_writeOutputs_memorySafety(uint256 seed) public {
         Gen.Rng memory r = Gen.init(seed);
         bytes[] memory s = r.state(8);
         uint8 o = _outIndex(r, s.length);
         vm.assume(o != 0xfe); // whole-state replacement is a fresh abi.decode; covered by diff test
-        vm.assume(!_isB2(o, s.length)); // [B2]
         bytes memory out = _output(r);
         vm.assume(_wouldSucceed(abi.encodeCall(RefCB.writeOutputs, (s, bytes1(o), out))));
         bytes[] memory expected = RefCommandBuilder.writeOutputs(s, bytes1(o), out);

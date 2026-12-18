@@ -1,6 +1,9 @@
 # Weiroll VM: specification for formal verification
 
-Status: Phase 1, 2026-12-17. Branch `formal-verification`. Revisions since the Phase 0 draft are marked *(Revised …)*.
+Status: B1–B4 and H1 fixed in `src/` (branch `fix-vm-bugs`), 2026-12-17. Revisions since the Phase 0 draft are marked *(Revised …)*.
+
+**Line numbers** in this document refer to the original code at `98d6a5c`, the version the spec was
+written against. The fixes in section 8 shift some `VM.sol` lines: +1 after line 44 and +16 after line 112.
 
 This document states what `src/VM.sol` and `src/CommandBuilder.sol` must do. It is the reference
 for the fuzz (Phase 1) and Halmos (Phase 2) properties. Every encoding fact below comes from the
@@ -52,7 +55,12 @@ spec disagree, the disagreement is listed in section 8 and is *not* folded into 
 10    uint256 constant IDX_USE_STATE = 0xfe;
 ```
 
-These match the README tables. Flag bits `0x04`–`0x20` (README "bits 2-5") are reserved and ignored:
+The index constants and call types match the README tables. **The flag bits did not.** The README
+diagram at `98d6a5c` put `tup` at bit 0 (`0x80`) and `ext` at bit 1 (`0x40`); the code has
+`EXT = 0x80` and `TUP = 0x40` (issue #90; README fixed in #115). weiroll.js 0.3.0 followed the
+README, so its extended and `rawValue()` commands fail on this VM, before and after the B1 fix
+(planner fixed in weiroll/weiroll.js#39). This spec follows the code.
+Flag bits `0x04`–`0x20` (README "bits 2-5") are reserved and ignored:
 nothing reads them, and nothing reverts when they are set.
 
 ### 2.1 Classifying an index byte `b`
@@ -90,7 +98,7 @@ For a command word `c` (bytes32, byte 0 = most significant):
 - **Extended command** (`f & 0x80 != 0`): the README says "the next command should be treated as
   32-byte `in` list of indices". **Spec:** `I = commands[i+1]` and execution resumes at `i+2`. If
   `i+1 >= commands.length`, execution must revert.
-  The code is `indices = commands[i++];` (`:49`), which does something else; see section 8, B1.
+  The original code, `indices = commands[i++];` (`:49`), did something else; see section 8, B1 (fixed).
 
 ### 3.3 Call type `f & 0x03`
 
@@ -183,7 +191,8 @@ to `|R| - 32` and stores the pointer `R + 32` into the array slot (`:121-129`). 
 result is `S'[s] = R[32:]`. Side effects on the caller's `R` are allowed, because `R` is the
 VM-owned return buffer.
 
-The code does not check `s < n` or `|R| ≥ 32` in the dynamic case; see section 8, B2 and H1.
+The original code did not check `s < n` or `|R| ≥ 32` in the dynamic case; see section 8, B2 and H1
+(both fixed).
 
 The stored value is the ABI tail of a single dynamic return value. That is the same format the
 input path consumes (section 4.2), so outputs can feed later inputs.
@@ -206,18 +215,19 @@ If `o == 0xff`, `S` is unchanged after the command (`:105`, `:150`), whatever th
 
 1. **Call failure** (`VM.sol:102-113`). If the sub-call returns `success == false` with return
    data `D`, `_execute` must revert with `ExecutionFailed(command_index, target, message)`, where:
-   - `command_index` is the index `i` of the failing command in `commands`.
-     **The code always passes `0`** (section 8, B4).
+   - `command_index` is the position `i` of the failing command's word in `commands`. With
+     extended commands this counts words, not commands. (The original code always passed `0`;
+     section 8, B4, fixed.)
    - `target` is the command's target.
    - `message`: if `D` is empty, `"Unknown"`. If `D` is an `Error(string)` payload
      (`0x08c379a0 ‖ w(0x20) ‖ w(len) ‖ pad32(str)`), the decoded `str`, except that an empty
      `str` is reported as `"Unknown"`. *(Revised in Phase 1: the first draft said `str`. Fuzzing
      found `revert("")` giving `"Unknown"`, and `VM.sol:111` tests the decoded length, so this is
      deliberate.)*
-     **Otherwise unspecified upstream.** Minimum requirement: the revert must still be a clean
-     `ExecutionFailed` (no out-of-gas), and `message` must be derived only from bytes of `D`.
-     The code violates this (section 8, B3). **Decision needed:** should non-`Error(string)`
-     payloads be bubbled raw?
+     Only the canonical encoding (offset word `0x20` and `len ≤ |D| − 68`) is decoded.
+     **Anything else**, including custom errors, `Panic`, and malformed `Error(string)` payloads,
+     is passed through raw: `message = string(D)`. *(Decided when fixing B3. Upstream left this
+     unspecified, and the original code mis-decoded such payloads; section 8, B3.)*
 2. **Precondition failures**: the error strings and Panics in sections 3.3, 4.1, 5.1 and 5.2. No
    precondition failure may leave a state change behind (true trivially: everything is memory, and
    a revert discards it).
@@ -248,81 +258,74 @@ For each call to `buildInputs`, `writeOutputs` and `writeTuple`:
   practice an identity call that runs out of gas leaves at most 1/64 of the gas for the caller,
   which almost always runs out too, so this is hardening (H2), not a property we prove.
 
-## 8. Deviations found in Phase 0
+## 8. Deviations found in Phase 0 (B1–B4 and H1 fixed)
 
-Reproductions are in `test/formal/KnownBugs.t.sol`. Each test asserts the **spec** behaviour, so
-it fails on the current code. Run them with
-`FOUNDRY_PROFILE=knownbugs forge test --match-contract KnownBugs -vvv`, or run
-`scripts/check-known-bugs.sh`, which asserts that every one still fails. Candidate fixes for B1–B4
-and H1 are in `docs/formal/proposed-fixes.patch`. They are **not applied to `src/`**. With the patch
-applied in a scratch copy, all 13 KnownBugs tests pass, the default suite still passes 96/96, and the Halmos proof suite
-still passes 40/40.
+All four bugs and H1 were fixed on branch `fix-vm-bugs`. Each minimal reproduction is now a
+regression test in `test/formal/Regressions.t.sol`, alongside an unrestricted fuzz test. B1, B2
+and B4 also have Halmos regression proofs (`RegressionsHalmos`, `RegressionsVMHalmos`); before the
+fix, these produced counterexamples. Line numbers below are for the original code at `98d6a5c`.
 
-### B1. Extended commands are broken (high, functional)
+### B1. Extended commands were broken (high, functional) — fixed
 
-`VM.sol:48-50`:
+`VM.sol:48-50` (original):
 ```solidity
             if (flags & FLAG_EXTENDED_COMMAND != 0) {
                 indices = commands[i++];
 ```
-`i++` is a post-increment, so `indices` gets `commands[i]`, which is the command word itself.
-The real index word `commands[i+1]` is then skipped by the loop's `++i` (`:120`). The selector,
-flags, output and target bytes are interpreted as argument indices.
+`i++` is a post-increment, so `indices` got `commands[i]`, which is the command word itself. The
+real index word `commands[i+1]` was then skipped by the loop's `++i` (`:120`). The selector,
+flags, output and target bytes were interpreted as argument indices. An extended `add(s0, s1)`
+reverted with Panic `0x32`. If the command word's bytes happened to be in-range indices, the call
+succeeded **with the wrong arguments**. No existing test covered the extended path, and the
+invariant handler `executeJunkFlags` swallowed the reverts.
 
-- `test_P1_extendedCommandUsesNextWordAsIndices`: `Math.add` with extended indices `[0, 1]`
-  reverts with Panic `0x32`, where it should write 5.
-- Worse case: if the bytes of the command word happen to be in-range indices of the right length,
-  the call succeeds **with the wrong arguments**, and the next word is never executed as a command.
-- No existing test covers the extended path. The invariant handler `executeJunkFlags` sets `0x80`,
-  but `fail_on_revert = false` and its `try/catch` count the reverts silently, so it hides the bug.
-- Likely fix (not applied): `indices = commands[++i];`, which is bounds-checked and handles the
-  trailing extended command in 6.4.
+**Fix:** `indices = commands[++i];`. A trailing extended command now reverts with Panic `0x32`
+(the calldata bounds check), as required by 6.4.
+Regressions: `test_B1_*`, `testFuzz_B1_scriptsWithExtendedCommands`,
+`check_B1_extendedCommand`. `VMDiff` now generates extended commands too.
 
-### B2. Out-of-bounds memory write on dynamic output (medium, memory safety)
+### B2. Out-of-bounds memory write on dynamic output (medium, memory safety) — fixed
 
-`CommandBuilder.sol:121-129`:
-```solidity
-                assembly {
-                    mstore(add(output, 32), sub(mload(output), 32))
-                    mstore(
-                        add(add(state, 32), mul(and(idx, IDX_VALUE_MASK), 32)),
-                        add(output, 32)
-                    )
-                }
-```
-Nothing checks `s < S.length`. With `o = 0x80 | s` and `s ≥ n`, the code writes a pointer
-`32·(s-n+1)` bytes past the end of the array, into whatever was allocated next.
+`CommandBuilder.sol:121-129` (original) stored the result pointer with
+`mstore(add(add(state, 32), mul(and(idx, IDX_VALUE_MASK), 32)), add(output, 32))` and no bounds
+check. With `o = 0x80 | s` and `s ≥ n`, it wrote `32·(s-n+1)` bytes past the end of the array.
+Through the VM, `cat` with output `0x82` on a 2-slot state did not revert, and returned
+`S[0].length == 704` instead of 64.
 
-- `test_P2b_…`: `S = [victim]`, `o = 0x81` overwrites `victim`'s length word (`32 → 352`).
-- `test_P2c_…`: through the VM, `strcat` with output `0x82` on a 2-slot state **does not revert**
-  and returns a state whose `S[0].length` is 704 instead of 64.
-- Who can trigger it: the script author, by choosing the output byte. Fully off-chain-built scripts
-  are trusted, so the exploitability depends on the integration. It breaks spec 6.3, M1, and the
-  "only the designated slot changes" property.
-- Likely fix (not applied): `require((idx & IDX_VALUE_MASK) < state.length)`, or assign through
-  Solidity indexing.
+**Fix:** the pointer is stored through Solidity indexing, `state[idx & IDX_VALUE_MASK] = value;`,
+so an out-of-range slot reverts with Panic `0x32`.
+Regressions: `test_B2_*`, `testFuzz_B2_*`, `check_B2_dynamicOutputOutOfRange` (slot fully
+symbolic). `CommandBuilderDiff` and `VMDiff` no longer exclude out-of-range dynamic outputs.
 
-### B3. Revert reason decoding assumes `Error(string)` (medium-low)
+### B3. Revert reason decoding assumed `Error(string)` (medium-low) — fixed
 
-`VM.sol:103-107` sets `outdata := add(outdata, 68)` for any non-empty revert data. That treats
-the word at byte offset 36 of `D` as a string length.
-- `D` of 4 or 36 bytes (custom error with no args or one arg, `Panic`): the length is read from past
-  the end of `D`. Here it was 0, giving `"Unknown"`; the real payload is lost (P3c-e).
-- `TwoArgs(1, type(uint256).max)` (`test_P3f`): the VM tries to ABI-encode a string of length
-  2^256−1 and fails with **MemoryOOG, consuming all forwarded gas**, instead of a clean
-  `ExecutionFailed`. Any target the script calls can force this.
-- `TwoArgs(1, 3)` (`test_P3g`): the message is 3 bytes taken from **after** the revert payload.
+`VM.sol:103-107` (original) set `outdata := add(outdata, 68)` for any non-empty revert data,
+treating the word at byte offset 36 of `D` as a string length.
+- `Panic` and short custom errors lost their payload (`"Unknown"`).
+- `TwoArgs(1, 2^256−1)` made the VM fail with **MemoryOOG, consuming all forwarded gas**.
+- `TwoArgs(1, 3)` produced a message taken from **beyond** the revert buffer.
 
-### B4. `command_index` is always 0 (low)
+**Fix:** the policy in 6.1. The code decodes canonical `Error(string)` in place; otherwise
+`message = string(D)`. This changes integrator-visible behaviour: custom-error and panic payloads
+now appear raw in `message`, where they used to be `"Unknown"` or garbage.
+Regressions: `test_B3_*`, `testFuzz_B3_anyRevertDataGivesCleanFailure`; `VMDiff` compares
+messages byte-for-byte.
 
-`VM.sol:109`: `command_index: 0`. `test_P4_commandIndexReported` fails (expected 1).
+### B4. `command_index` was always 0 (low) — fixed
 
-### Hardening notes (not proven to be exploitable)
+`VM.sol:109` (original): `command_index: 0`.
+**Fix:** the index is recorded before the extended-command increment.
+Regressions: `test_B4_commandIndexReported`, `check_B4_commandIndex`; `VMDiff` compares the index.
+
+### Hardening notes
 
 - **H1.** `writeOutputs` dynamic branch with `|R| < 32`. `mload(add(output,32))` reads past `R`,
   and `sub(mload(output), 32)` underflows. If `R` is empty, Solidity may represent it as the zero
   slot `0x60`, so the write `mstore(add(output,32), …)` targets `0x80`. To reach this, the 32 bytes
-  read must equal `w(32)`, which requires stale memory. To be probed in Phase 1 and 2.
+  read must equal `w(32)`, which requires stale memory. Reproduced at library level only.
+  **Fixed:** the require is now `output.length >= 32 && argptr == 32` (regression: `test_H1_*`).
+  The word after a short `R` is still *read* before the length check; that read is harmless,
+  because the call then reverts.
 - **H2.** `memcpy` ignores the identity precompile's success flag (M4).
 - **H3.** Index masking is inconsistent. The value slot (`VM.sol:83`) and `writeTuple`
   (`CommandBuilder.sol:149-152`) use the full byte. `0xfe` as a tuple output means `S[254]`, not

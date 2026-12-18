@@ -9,6 +9,6 @@ loop = 128
 # Per-query solver timeout for assertions, in ms (0 = none). A timeout is reported as an error,
 # never as a pass.
 solver-timeout-assertion = 600000
-# Default run: the fast proof suite. Stretch (larger bounds) and KnownBugs* (expected counterexamples)
-# contracts are run explicitly with --match-contract; see docs/formal/REPORT.md.
-match-contract = "^(CommandBuilderHalmos|VMHalmos)$"
+# Default run: the fast proof suite plus regression proofs. Stretch (larger bounds) contracts are
+# run explicitly with --match-contract; see docs/formal/REPORT.md.
+match-contract = "^(CommandBuilderHalmos|VMHalmos|RegressionsHalmos|RegressionsVMHalmos)$"

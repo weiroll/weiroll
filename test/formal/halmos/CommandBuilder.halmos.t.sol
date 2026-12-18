@@ -416,31 +416,27 @@ contract CommandBuilderHalmos is Test, SymTest {
     }
 }
 
-/// Halmos checks that are EXPECTED TO FIND COUNTEREXAMPLES on the current code (SPEC §8).
-contract KnownBugsHalmos is Test, SymTest {
-    using CommandBuilder for bytes[];
+/// Regression proof for B2 (SPEC §8). Before the fix Halmos found counterexamples (a write past the
+/// state array); after it, every out-of-range dynamic output slot must revert with Panic(0x32).
+/// Stated through an external call: an in-frame check whose every path reverts is rejected by
+/// Halmos as vacuous ("all paths have been reverted").
+contract RegressionsHalmos is Test, SymTest {
+    RealCB internal real;
 
-    function _split(uint256 x, uint256 n) internal pure returns (uint256) {
-        for (uint256 j; j < n; ++j) {
-            if (x == j) return j;
-        }
-        revert("unreachable");
+    function setUp() public {
+        real = new RealCB();
     }
 
-    /// B2: a dynamic output slot >= n must revert (or at least not touch memory outside the array).
-    /// The slot is split over n..n+3 because the write goes to a slot-dependent address.
-    function check_B2_dynamicOutputOutOfRange() public view {
+    /// Slot fully symbolic (no split needed: the fixed code bounds-checks before writing).
+    function check_B2_dynamicOutputOutOfRange(uint8 slot) public {
+        vm.assume(slot >= 1 && slot < 0x7e); // n = 1; 0x7e/0x7f would make 0xfe/0xff
         bytes[] memory s = new bytes[](1);
-        bytes memory victim = abi.encode(svm.createUint(256, "v"));
-        s[0] = victim;
-        bytes32 h = keccak256(victim);
-        uint256 x = svm.createUint(8, "slot");
-        vm.assume(x >= 1 && x < 4);
-        uint256 slot = _split(x, 4);
-        bytes memory t = svm.createBytes(32, "t");
-        s.writeOutputs(bytes1(uint8(0x80 | slot)), bytes.concat(abi.encode(uint256(32)), t));
-        // reaching here means no revert: the neighbouring allocation must be intact
-        assert(victim.length == 32 && keccak256(victim) == h);
+        s[0] = abi.encode(svm.createUint(256, "v"));
+        bytes memory r = bytes.concat(abi.encode(uint256(32)), svm.createBytes(32, "t"));
+        (bool ok, bytes memory ret) =
+            address(real).call(abi.encodeCall(RealCB.writeOutputs, (s, bytes1(0x80 | slot), r)));
+        assert(!ok);
+        assert(keccak256(ret) == keccak256(abi.encodeWithSignature("Panic(uint256)", 0x32)));
     }
 }
 

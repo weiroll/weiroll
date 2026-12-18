@@ -166,8 +166,8 @@ contract VMHalmos is VMHalmosBase {
     }
 }
 
-/// VM-level checks EXPECTED TO FIND COUNTEREXAMPLES on the current code (SPEC §8).
-contract KnownBugsVMHalmos is VMHalmosBase {
+/// VM-level regression proofs for B1 and B4 (SPEC §8). Found counterexamples before the fix.
+contract RegressionsVMHalmos is VMHalmosBase {
     /// B1: an extended command must take its indices from the next word. Symbolic selector and
     /// one static arg in the extension word.
     function check_B1_extendedCommand() public {

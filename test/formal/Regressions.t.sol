@@ -5,13 +5,10 @@ import "./utils/ScriptDiff.sol";
 import "./harness/Harnesses.sol";
 import "src/CommandBuilder.sol";
 
-/// Spec-correct properties that the production code currently VIOLATES (docs/formal/SPEC.md §8).
-/// Every test here asserts the SPEC behaviour and is expected to FAIL until the bug is fixed.
-/// Excluded from the default profile via `no_match_contract`; run with:
-///     forge test --match-contract KnownBugs
-/// CI (scripts/check-known-bugs.sh) asserts that each listed test still fails, so a fix (or an
-/// accidental behaviour change) is noticed and this file is updated deliberately.
-contract KnownBugs is ScriptDiff {
+/// Regression tests for bugs B1-B4 and hardening H1 (docs/formal/SPEC.md §8), fixed in src/.
+/// Each test is the minimal reproduction from the original report and asserts SPEC behaviour; the
+/// fuzz tests are the unrestricted versions of what the main suites once had to exclude.
+contract Regressions is ScriptDiff {
     using Gen for Gen.Rng;
     using CommandBuilder for bytes[];
 

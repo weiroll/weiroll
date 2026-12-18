@@ -1,26 +1,26 @@
 # Weiroll VM: formal verification report
 
-2026-12-17 · branch `formal-verification` · code under test: `weiroll/weiroll` @ `98d6a5c` (upstream; no fork)
+2026-12-17 · code under test: `weiroll/weiroll` @ `98d6a5c` (upstream; no fork), **plus the fixes for
+B1–B4 and H1** on branch `fix-vm-bugs`
 
-Specification: [`SPEC.md`](SPEC.md). Candidate fixes (not applied): [`proposed-fixes.patch`](proposed-fixes.patch).
+Specification: [`SPEC.md`](SPEC.md).
 
 ## 1. Summary
 
-- **Four real bugs**, each with a minimal reproduction (§5):
-  - **B1 (high).** Extended commands are broken.
-  - **B2 (medium).** An out-of-range dynamic output index writes outside the state array.
-  - **B3 (medium-low).** Revert data that is not an `Error(string)` is mis-decoded. A target can force a MemoryOOG that burns all forwarded gas.
-  - **B4 (low).** `command_index` is always 0.
+- **Four real bugs found, all now fixed** in `src/`. Each minimal reproduction is kept as a
+  regression test (§5):
+  - **B1 (high).** Extended commands were broken.
+  - **B2 (medium).** An out-of-range dynamic output index wrote outside the state array.
+  - **B3 (medium-low).** Revert data that is not an `Error(string)` was mis-decoded. A target could force a MemoryOOG that burned all forwarded gas.
+  - **B4 (low).** `command_index` was always 0.
 - **Halmos proves** input building, output writing, out-of-range handling and single-command
-  decoding/dispatch equal to the spec for all inputs within stated bounds (§3). The proofs carry no
-  exclusions: none of the proved properties touches a known-bug input. Inputs that hit a bug are in
-  separate `KnownBugs*` checks, which produce counterexamples.
+  decoding/dispatch equal to the spec for all inputs within stated bounds (§3). It also proves the
+  regression properties for B1, B2 and B4, which produced counterexamples before the fix.
 - **Mutation testing** shows the proofs aren't vacuous: all 7 planted bugs are caught. One was
   caught only after adding a check for a gap the mutation run exposed (§3.4).
 - **Differential fuzzing** against an assembly-free reference model ran 100,000 runs per property
-  with no mismatches (§4).
-- **The candidate patch** makes all 13 known-bug tests pass and keeps all 96 default tests and the Halmos proof suite passing.
-  It is not applied to `src/`.
+  with no mismatches (§4). Since the fixes, it has had no exclusions: extended commands,
+  out-of-range outputs, and exact error data are all compared.
 
 ## 2. Toolchain
 
@@ -60,7 +60,7 @@ bound cut paths. With an initial `loop = 64`, three checks passed that way, and 
 Notation in the tables: `n` = number of state slots, `k` = number of arguments, `w` = size in 32-byte
 words, `l` = length in bytes, `m` = number of state elements, `e` = element size in words.
 
-### 3.2 Default suite: runs in CI on every push and PR (40 checks, 58 s of solving plus ~45 s of build)
+### 3.2 Default suite: runs in CI on every push and PR (43 checks, 60 s of solving plus build)
 
 | Property (SPEC ref) | Checks and bounds | Paths | Time |
 |---|---|---|---|
@@ -84,6 +84,9 @@ words, `l` = length in bytes, `m` = number of state elements, `e` = element size
 | **VM** decoding and dispatch: symbolic selector, call type 0–2, **symbolic reserved flag bits**, up to k args from {static, dynamic, state}; `Echo` sees exactly the spec calldata; other slots unchanged | k ≤ 2, tail ≤ 1 · k ≤ 3, tail ≤ 2 | 39, 240 | 1.3, 9.8 s |
 | **VM** value call: value from the first index byte, remaining bytes are the args, balance moves | symbolic value and arg | 3 | 0.07 s |
 | **VM** `Error(string)` reason of symbolic content, length 1..40, propagates verbatim with the right target | | 40 | 1.0 s |
+| **Regression (B2):** every out-of-range dynamic output slot reverts with Panic(0x32) (slot fully symbolic) | n = 1 | 2 | 0.03 s |
+| **Regression (B1):** an extended command takes its args from the next word (symbolic selector and value) | | 1 | 0.03 s |
+| **Regression (B4):** `command_index` of a failing second command is 1 | | 1 | 0.01 s |
 | **VM** non-tuple output routing: the output byte sends static (`word`) and dynamic (`blob`, every length 0..32) returns to slot o; other slots unchanged | n = 4 | 520 | 19 s |
 
 ### 3.3 Stretch suite: weekly and manual (17 checks)
@@ -134,16 +137,17 @@ layouts would add margin.
 
 The reference model (`test/formal/ref/`) is assembly-free Solidity written from SPEC.md. The
 reference itself is checked against the compiler's ABI encoder (`CommandBuilderAbi`), so the oracle
-isn't trusted blindly. Default CI runs 1,000 runs per property. The `deep` profile runs 100,000; all
-50 formal fuzz and unit tests passed at that setting in 5.6 minutes on this machine.
+isn't trusted blindly. Default CI runs 1,000 runs per property. The `deep` profile runs 100,000; on the
+fixed code, all 64 formal fuzz, unit and regression tests passed at that setting in 6.1 minutes on
+this machine.
 
 | Suite | What it covers beyond Halmos |
 |---|---|
 | `CommandBuilderDiff` | Production vs reference compared byte-for-byte, **including revert data**. Random states (0–10 slots) whose elements are words, valid tails, raw multiples of 32, or arbitrary lengths (0, 1, 31, 32, 33, 63, 64, 65, 96, 128, …); random index lists up to 32 args with garbage after END. **In-frame memory safety:** a snapshot of all pre-existing memory is diffed after each call, and only the target slot word (plus R's first data word in the dynamic case) may change. |
 | `CommandBuilderAbi` | Typed oracle shapes: 6 and 32 statics, 32 dynamics, mixed, `string` + `uint256[]`, structs, USE_STATE twice, outputs round-tripping into inputs. |
 | `VMEndToEnd` | Execution context for delegatecall, call and staticcall; staticcall cannot write; value calls (balance, value-slot errors, non-payable target); `Error(string)` / empty / Panic reverts; static, dynamic, empty, tuple and whole-state returns; short raw returns into dynamic slots; 6-command chains; out-of-range input and output slots through the VM; H7. |
-| `VMDiff` | Random 1–4 command scripts (type-aware generator: about 46% succeed, about 37% of multi-command scripts succeed) on the VM vs `RefVM`: same success, same final state, same non-`ExecutionFailed` revert data. **Invariant:** a slot no command names as an output is byte-identical afterwards. |
-| `KnownBugs` | The unrestricted versions of every exclusion (§5). |
+| `VMDiff` | Random 1–4 command scripts (type-aware generator: about 46% succeed, about 37% of multi-command scripts succeed), including extended commands with up to 32 args, trailing extended commands, and out-of-range dynamic outputs, on the VM vs `RefVM`: same success, same final state, byte-identical revert data including `ExecutionFailed`'s index and message. **Invariant:** a slot no command names as an output is byte-identical afterwards. |
+| `Regressions` | The minimal reproductions of B1–B4 and H1, plus unrestricted fuzz versions (§5). |
 
 **Properties that are only fuzzed, not proven:**
 - Multi-command scripts.
@@ -154,26 +158,24 @@ isn't trusted blindly. Default CI runs 1,000 runs per property. The `deep` profi
 - USE_STATE outputs for arbitrary R. Halmos checks only R = `abi.encode(S2)`; malformed R is fuzzed.
 - All revert-data shapes other than `Error(string)`.
 
-**Exclusions in the main suites.** Each is labelled where it is made and tested without the
-exclusion in `KnownBugs`:
-- [B1] no extended commands in `VMDiff`.
-- [B2] no out-of-range dynamic outputs in `CommandBuilderDiff` and `VMDiff`.
-- [B3]/[B4] the `ExecutionFailed` message and index are not compared.
+**Exclusions:** none. Before the fixes, the main suites had to skip extended commands (B1) and
+out-of-range dynamic outputs (B2), and couldn't compare `ExecutionFailed`'s message or index
+(B3/B4). Those restrictions have been removed.
 
 ## 5. Bugs and suspicious behaviour
 
-Every item has a spec-asserting test in `test/formal/KnownBugs.t.sol`, which fails today.
-`scripts/check-known-bugs.sh` (CI) asserts that each one still fails. The Halmos counterparts are
-`KnownBugsHalmos` and `KnownBugsVMHalmos`, and `halmos-gate.py knownbugs` asserts they still produce
-counterexamples.
+B1–B4 and H1 are **fixed**. Each minimal reproduction below is now a passing regression test in
+`test/formal/Regressions.t.sol`. B1, B2 and B4 also have Halmos regression proofs
+(`RegressionsHalmos`, `RegressionsVMHalmos`) that produced counterexamples on the original code.
+Locations and behaviour describe the original code at `98d6a5c`.
 
-| ID | Severity | Location | Minimal reproduction | Proposed fix (in patch) |
+| ID | Severity | Location (original) | Minimal reproduction (original behaviour) | Fix |
 |---|---|---|---|---|
-| **B1** | High | `VM.sol:49` `indices = commands[i++]` | `test_B1_extendedCommandUsesNextWord`: extended `add(s0,s1)` reverts with Panic 0x32. The post-increment reads the command word itself as indices, and the real index word is skipped. If those bytes happen to be valid indices, the call **succeeds with the wrong arguments**. A trailing extended command doesn't revert. Halmos: `check_B1_extendedCommand` gives counterexamples. | `commands[++i]` |
-| **B2** | Medium (memory safety) | `CommandBuilder.sol:121-129` | `test_B2_dynamicOutputOutOfRange_vm`: `cat` with output `0x82` on a 2-slot state returns successfully with `state[0].length == 704`. It wrote a pointer past the array into the next allocation. Halmos: `check_B2_dynamicOutputOutOfRange` gives counterexamples. | Assign through bounds-checked Solidity indexing |
-| **B3** | Medium-low | `VM.sol:102-112` | `test_B3_customErrorWithLargeSecondWord`: a target reverting with `TwoArgs(1, 2^256-1)` makes the VM fail with **MemoryOOG, consuming all forwarded gas**, instead of `ExecutionFailed`. Panics and short custom errors lose their payload ("Unknown"), and small second words produce a message read from **beyond** the revert buffer. | Decode only canonical `Error(string)`; otherwise pass the payload through raw |
-| **B4** | Low | `VM.sol:109` | `test_B4_commandIndexReported`: the second command fails, and the error reports index 0. | Record `i` before the extended increment |
-| H1 | Hardening | `CommandBuilder.sol:113-123` | A dynamic output with \|R\| < 32 is accepted if the stale word after R reads as 0x20; the stored length underflows. Reproduced at library level only (`test_H1_…`). Through the VM, 1–31 byte returns revert (fuzzed 100k runs). | `require(output.length >= 32 && …)` |
+| **B1** | High | `VM.sol:49` `indices = commands[i++]` | `test_B1_extendedCommandUsesNextWord`: extended `add(s0,s1)` reverts with Panic 0x32. The post-increment reads the command word itself as indices, and the real index word is skipped. If those bytes happen to be valid indices, the call **succeeds with the wrong arguments**. A trailing extended command doesn't revert. Halmos: `check_B1_extendedCommand` gave counterexamples. | **Fixed:** `commands[++i]` |
+| **B2** | Medium (memory safety) | `CommandBuilder.sol:121-129` | `test_B2_dynamicOutputOutOfRange_vm`: `cat` with output `0x82` on a 2-slot state returns successfully with `state[0].length == 704`. It wrote a pointer past the array into the next allocation. Halmos: `check_B2_dynamicOutputOutOfRange` gave counterexamples. | **Fixed:** assign through bounds-checked Solidity indexing (Panic 0x32) |
+| **B3** | Medium-low | `VM.sol:102-112` | `test_B3_customErrorWithLargeSecondWord`: a target reverting with `TwoArgs(1, 2^256-1)` makes the VM fail with **MemoryOOG, consuming all forwarded gas**, instead of `ExecutionFailed`. Panics and short custom errors lose their payload ("Unknown"), and small second words produce a message read from **beyond** the revert buffer. | **Fixed:** decode only canonical `Error(string)`; otherwise pass the payload through raw |
+| **B4** | Low | `VM.sol:109` | `test_B4_commandIndexReported`: the second command fails, and the error reports index 0. | **Fixed:** record `i` before the extended increment |
+| H1 | Hardening | `CommandBuilder.sol:113-123` | A dynamic output with \|R\| < 32 is accepted if the stale word after R reads as 0x20; the stored length underflows. Reproduced at library level only (`test_H1_…`). Through the VM, 1–31 byte returns revert (fuzzed 100k runs). | **Fixed:** `require(output.length >= 32 && …)` |
 | H2 | Hardening | `CommandBuilder.sol:168` | `memcpy` ignores the identity precompile's success flag. Not practically exploitable: the caller would have ≤ 1/64 of the gas left. | — |
 | H3 | Note | `VM.sol:83`, `CommandBuilder.sol:149-152` | The value slot and the tuple output use the full index byte (slots up to 254) instead of the 7-bit index. Safe, since it's bounds-checked. | — |
 | H4 | Note | `VM.sol:98-100` | Reserved flag bits are silently ignored (proved in `check_decode_*`); `"Invalid calltype"` is dead code. | — |
@@ -185,22 +187,33 @@ counterexamples.
 reports it as `"Unknown"`, deliberately (`VM.sol:111` tests the decoded length), so this was a spec
 mistake, not a bug. SPEC §6.1 was revised and the change is recorded there.
 
-**Test-harness issues found and fixed** (not product bugs): an off-by-one-word allow-list in a
-memory-safety check; reference-only out-of-gas under a 30M cap; the loop bound cutting three Halmos
-checks.
+**Test-harness issues found and fixed** (not product bugs):
+- an off-by-one-word allow-list in a memory-safety check;
+- reference-only out-of-gas under a 30M gas cap;
+- the loop bound cutting three Halmos checks;
+- after the fixes, the deep run found scripts where production succeeded and the reference hit
+  **MemoryOOG**. The generator was appending up to ~30 USE_STATE args to extended commands whose
+  tuple outputs feed later commands, so the state grew exponentially (production used 362M gas).
+  The extra args are now mostly static references, with at most 2 extra USE_STATE args; 32-arg
+  commands are still generated. A mismatch where the reference reverts without data now logs a
+  hint.
+- The B2 Halmos regression had to be restated as an external call. Once fixed, every path
+  reverts, and Halmos rejects all-revert checks as vacuous.
 
-**Patch validation.** With `proposed-fixes.patch` applied in a scratch copy, 96/96 default tests
-pass, 13/13 `KnownBugs` pass, and the Halmos proof suite still passes (40/40); `check-known-bugs.sh` then reports them as unexpected passes, as
-designed. The patch changes behaviour visible to integrators (B3's message format, B4's index), and
-B1 changes the meaning of every extended command, so any off-chain planner emitting `0x80` must be
-checked against it.
+**Behaviour changes for integrators.** The fixes change some behaviour that callers can observe:
+- **B1** changes the meaning of every extended command (flag `0x80`). Any off-chain planner that
+  emits them must be checked against the fixed VM.
+- **B3**: `ExecutionFailed.message` now carries raw custom-error and panic payloads. Before, these
+  were `"Unknown"` or garbage.
+- **B4**: `command_index` is the word position of the failing command in `commands[]`.
+- **B2 / H1**: scripts that used to "succeed" while corrupting memory now revert.
 
 ## 6. Not covered
 
 - **Script safety.** Any script can do anything in the caller's context: delegatecall to arbitrary
   code, `selfdestruct`, draining tokens and ETH. Out of scope by design.
 - **Gas.** No gas bounds or gas-equivalence claims. Note that a staticcall violation consumes 63/64
-  of the gas (seen in `test_staticcall_cannotWrite`). B3 can burn all gas.
+  of the gas (seen in `test_staticcall_cannotWrite`). Before the B3 fix, a target could make the VM burn all gas.
 - **Integration and access control.** There is no production wrapper in this repository (see §8).
 - **Forks / chains.** Behaviour depends on standard EVM semantics only (identity precompile at
   `0x04`). Nothing chain-specific is tested; no mainnet-fork tests.
@@ -222,7 +235,7 @@ checked against it.
 | `buildInputs` static-only, any k ≤ 32 and n ≤ 127 | Halmos stops at about n4 k6; scripts use more | Loop 1: `count = 32·i`, `free = 32·i`. Loop 2: `ret[4:4+32i] = heads(<i)`, `count = 32i` | 1 week |
 | `buildInputs` full (dynamic + USE_STATE) | Same plus arbitrary tail lengths | Loop 1: `count = Σ_{j<i} size(a_j)`, `free = 32i`, `stateData ∈ {"", abi.encode(S)}`. Loop 2 adds `ret[4+32k : 4+free] = tails(<i)` and `free = 32k + Σ\|T\|`. Lemmas: identity precompile as a memory copy; no overlap of writes across iterations; `abi.encode(bytes[])` treated as an opaque function (the compiler is trusted), so the proof is about its slice | 2–3 weeks; lemma engineering is the risk |
 | Memory safety (M1–M3) unbounded | Halmos proves one layout | Frame conditions per assembly block: write sets ⊆ [ret, ret+32+len); FMP monotone | +1 week on top of the above |
-| `_execute` over arbitrary command lists | Halmos checks one command; multi-command is fuzz-only | Loop invariant `state_i = RefVM(cmds[:i], S0)`, proved with a per-command step lemma; external calls abstracted as arbitrary (success, returndata) | 2–4 weeks; needs B1 fixed first, since the extended increment is part of the invariant |
+| `_execute` over arbitrary command lists | Halmos checks one command; multi-command is fuzz-only | Loop invariant `state_i = RefVM(cmds[:i], S0)`, proved with a per-command step lemma; external calls abstracted as arbitrary (success, returndata) | 2–4 weeks; the extended-command increment (B1, now fixed) is part of the invariant |
 
 Recommended order: (1) `writeOutputs`/`writeTuple`, quick and closes all output bounds;
 (2) `buildInputs` static-only, to set up the loop-invariant machinery; (3) full `buildInputs`.
@@ -254,25 +267,22 @@ For integrators (wrappers elsewhere):
 4. **Value.** Value calls spend the wrapper's balance, not `msg.value`. Wrappers should bound the
    spend (for example, require the spend ≤ `msg.value`, or check balances before and after).
 5. **State aliasing (H7).** Use the return value of `_execute`, not the `state` variable passed in.
-6. **Extended commands (B1).** Until B1 is fixed, reject commands whose flags have `0x80` set, at
-   the wrapper or in the planner.
-7. **Revert handling (B3).** Any target in a script can make the VM burn all forwarded gas. Callers
-   that cap gas, or rely on catching `ExecutionFailed`, should expect an out-of-gas failure instead.
+6. **Extended commands (B1, fixed).** Wrappers that run the original upstream VM should reject
+   commands with flag `0x80`.
+7. **Revert handling (B3, fixed).** `ExecutionFailed.message` may now contain raw ABI-encoded
+   errors, not only human-readable text. Callers that parse it should check for the
+   `Error(string)` selector themselves.
 
 ## 9. How to run
 
 ```bash
-forge test                                                   # default suite (KnownBugs excluded)
+forge test                                                   # default suite, incl. regressions
 FOUNDRY_PROFILE=deep forge test                              # 100k fuzz runs
-./scripts/check-known-bugs.sh                                # KnownBugs must all still fail
-halmos --json-output h.json; python3 scripts/halmos-gate.py prove h.json
-halmos --match-contract '^(KnownBugsHalmos|KnownBugsVMHalmos)$' --json-output k.json; \
-  python3 scripts/halmos-gate.py knownbugs k.json
+halmos --json-output h.json; python3 scripts/halmos-gate.py prove h.json   # proofs + regression proofs
 halmos --match-contract '^(CommandBuilderHalmosStretch|VMHalmosStretch)$' --function check_stretch_
-git apply --check docs/formal/proposed-fixes.patch           # candidate fixes (do not apply without review)
 ```
 
-CI: `.github/workflows/formal.yml` runs on push and PR (pinned forge tests, known bugs, Halmos
-proofs and known-bug counterexamples) and weekly or manually (deep fuzz, Halmos stretch). The
+CI: `.github/workflows/formal.yml` runs on push and PR (pinned forge tests; Halmos proofs including
+the regression proofs) and weekly or manually (deep fuzz, Halmos stretch). The
 existing `test.yml` is unchanged. It uses an **unpinned** Foundry, so you may want to pin it to the
 same version or drop it in favour of `formal.yml`'s `forge-test` job.
